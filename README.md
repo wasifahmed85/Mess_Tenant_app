@@ -44,6 +44,12 @@ pnpm seed:admin
 ```
 
 ```powershell
+pnpm seed:demo
+```
+
+Creates a verified manager login from `MANAGER_EMAIL` / `MANAGER_PASSWORD` in `apps/api/.env`, plus a demo mess if that user does not already own one.
+
+```powershell
 pnpm dev
 ```
 
@@ -64,12 +70,12 @@ It creates a new mess and compares the calculated values with the sheet's cells.
 
 ## Roles
 
-| Role | Can |
-|---|---|
-| Super admin | open and change every mess; suspend messes; manage accounts. Changes are audited |
-| House owner | settings, members, appoint the manager |
-| Monthly manager | meals, money, bills, close the month |
-| Member | read, and add or edit their own bazar (edit window: 48 hours) |
+| Role            | Can                                                                              |
+| --------------- | -------------------------------------------------------------------------------- |
+| Super admin     | open and change every mess; suspend messes; manage accounts. Changes are audited |
+| House owner     | settings, members, appoint the manager                                           |
+| Monthly manager | meals, money, bills, close the month                                             |
+| Member          | read, and add or edit their own bazar (edit window: 48 hours)                    |
 
 Full table: [docs/PERMISSION_MATRIX.md](docs/PERMISSION_MATRIX.md).
 

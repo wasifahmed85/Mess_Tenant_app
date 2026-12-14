@@ -13,6 +13,7 @@
     "db:generate": "prisma generate",
     "db:migrate": "node --env-file=.env node_modules/prisma/build/index.js migrate deploy",
     "seed:admin": "tsx --env-file=.env scripts/create-super-admin.ts",
+    "seed:demo": "tsx --env-file=.env scripts/seed-demo.ts",
     "import:sheet": "tsx --env-file=.env scripts/import-sheet.ts"
   },
   "dependencies": {

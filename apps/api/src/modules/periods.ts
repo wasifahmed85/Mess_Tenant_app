@@ -6,7 +6,8 @@ import { badRequest, conflict, forbidden, notFound } from "../lib/errors";
 import { audit, notify, publish } from "../lib/events";
 import { route } from "../lib/route";
 import { dhakaDate } from "../lib/tokens";
-import { buildStatement, periodStatement, PeriodStatement } from "../services/statement";
+import type { Allocation } from "@messmate/calculation-engine";
+import { billShares, buildStatement, periodStatement, PeriodStatement } from "../services/statement";
 
 const day = (d: Date) => d.toISOString().slice(0, 10);
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -57,6 +58,98 @@ route("get", "/tenants/:tenantId/periods/:periodId/dashboard", { access: "tenant
 
   const today = dhakaDate();
   const prev = previous?.snapshot as unknown as PeriodStatement | undefined;
+  const meId = t.membership?.id;
+  const myBalance = meId ? statement.members.find((m) => m.id === meId)?.balance ?? 0 : 0;
+  const owing = [...statement.members].filter((m) => m.balance < 0).sort((a, b) => a.balance - b.balance);
+  const advances = [...statement.members].filter((m) => m.balance > 0).sort((a, b) => b.balance - a.balance);
+
+  const periodMembers = await db.periodMember.findMany({ where: { periodId: period.id } });
+  const allIds = periodMembers.map((m) => m.membershipId);
+  const sharingIds = periodMembers.filter((m) => m.sharesBills).map((m) => m.membershipId);
+  const unpaidBills = bills
+    .map((b) => {
+      const paid = b.payments.reduce((s, p) => s + p.amount, 0);
+      const dueDate = b.dueDate ? day(b.dueDate) : null;
+      const shares = billShares(b.amount, b.allocation as Allocation, sharingIds, allIds);
+      const myShare = meId ? shares[meId] ?? 0 : 0;
+      const myPersonal = meId
+        ? b.payments.filter((p) => p.source === "PERSONAL" && p.payerId === meId).reduce((s, p) => s + p.amount, 0)
+        : 0;
+      const myPending = Math.max(0, myShare - myPersonal);
+      return {
+        id: b.id,
+        kind: b.kind,
+        category: b.category,
+        due: b.amount - paid,
+        dueDate,
+        overdue: !!(dueDate && paid < b.amount && dueDate < today),
+        myPending: paid >= b.amount ? 0 : myPending,
+      };
+    })
+    .filter((b) => b.due > 0);
+
+  const meRow = meId ? statement.members.find((m) => m.id === meId) : undefined;
+  const billHref = (kind: string) =>
+    kind === "RENT" ? "/app/rent" : kind === "BUA" ? "/app/bua" : kind === "UTILITY" ? "/app/utilities" : "/app/expenses";
+
+  /** Why money is owed — each cost line separately, plus unpaid bill shares. */
+  const dueReasons: { key: string; label: string; amount: number; note?: string; href?: string; overdue?: boolean }[] = [];
+  if (meRow) {
+    if (meRow.mealCost > 0) dueReasons.push({ key: "meals", label: "Meal cost", amount: meRow.mealCost, href: "/app/meals" });
+    if (meRow.shares.RENT > 0) {
+      const rentPending = unpaidBills.filter((b) => b.kind === "RENT" && b.myPending > 0);
+      dueReasons.push({
+        key: "rent",
+        label: "House rent",
+        amount: meRow.shares.RENT,
+        note: rentPending.length ? `pending to mark done · last date 5th` : undefined,
+        href: "/app/rent",
+        overdue: rentPending.some((b) => b.overdue),
+      });
+    }
+    if (meRow.shares.UTILITY > 0) dueReasons.push({ key: "utility", label: "Utilities", amount: meRow.shares.UTILITY, href: "/app/utilities" });
+    if (meRow.shares.BUA > 0) {
+      const buaPending = unpaidBills.filter((b) => b.kind === "BUA" && b.myPending > 0);
+      dueReasons.push({
+        key: "bua",
+        label: "Bua bills",
+        amount: meRow.shares.BUA,
+        note: buaPending.length ? `pending to mark done · last date 10th` : undefined,
+        href: "/app/bua",
+        overdue: buaPending.some((b) => b.overdue),
+      });
+    }
+    if (meRow.shares.OTHER > 0) dueReasons.push({ key: "other", label: "Other expenses", amount: meRow.shares.OTHER, href: "/app/expenses" });
+    if (meRow.debits > 0) dueReasons.push({ key: "debits", label: "Refunds / withdrawals", amount: meRow.debits, href: "/app/transactions" });
+  }
+
+  const warnings: { level: "danger" | "warn"; message: string; href: string; reason?: string }[] = [];
+  if (myBalance < 0) {
+    warnings.push({
+      level: "danger",
+      message: `You owe ৳${(Math.abs(myBalance) / 100).toFixed(2)} this month`,
+      reason: "Balance after meals, rent and other bills",
+      href: "/app/account",
+    });
+  }
+  for (const b of unpaidBills.filter((x) => x.overdue)) {
+    const deadline = b.kind === "RENT" ? "5th" : b.kind === "BUA" ? "10th" : "due date";
+    warnings.push({
+      level: "warn",
+      message: `${b.category}: ৳${(b.due / 100).toFixed(2)} overdue`,
+      reason: `Last date was the ${deadline} · still pending`,
+      href: billHref(b.kind),
+    });
+  }
+  for (const b of unpaidBills.filter((x) => !x.overdue && x.myPending > 0)) {
+    warnings.push({
+      level: "warn",
+      message: `${b.category}: mark your share done`,
+      reason: `Your share ৳${(b.myPending / 100).toFixed(2)} is still pending`,
+      href: "/app/account",
+    });
+  }
+
   return {
     period: { id: period.id, year: period.year, month: period.month, status: period.status },
     manager: { id: period.managerId, name: name.get(period.managerId) ?? "" },
@@ -67,9 +160,21 @@ route("get", "/tenants/:tenantId/periods/:periodId/dashboard", { access: "tenant
     categories: [...categories].map(([category, total]) => ({ category, total })).sort((a, b) => b.total - a.total),
     recentBazar: bazar.slice(0, 5).map((b) => ({ id: b.id, date: day(b.purchaseDate), shopper: name.get(b.shopperId) ?? "", total: b.total, items: b.items.map((i) => i.name).join(", ") })),
     activity,
-    unpaidBills: bills
-      .map((b) => ({ id: b.id, category: b.category, due: b.amount - b.payments.reduce((s, p) => s + p.amount, 0), dueDate: b.dueDate && day(b.dueDate) }))
-      .filter((b) => b.due > 0),
+    unpaidBills,
+    warnings,
+    dueReasons,
+    myMoneyIn: meRow
+      ? {
+          opening: meRow.opening,
+          deposits: meRow.deposits,
+          credits: meRow.credits,
+          adjustments: meRow.adjustments,
+          moneyIn: meRow.moneyIn,
+          balance: meRow.balance,
+        }
+      : null,
+    owingMembers: owing.map((m) => ({ id: m.id, name: m.name, balance: m.balance })),
+    advanceMembers: advances.map((m) => ({ id: m.id, name: m.name, balance: m.balance })),
     previous: prev && previous ? { year: previous.year, month: previous.month, mealRate: prev.mealRate, mealExpense: prev.mealExpense, totalMeals: prev.totalMealUnits / 10000, totalBills: prev.totalBills } : null,
   };
 });
@@ -262,11 +367,33 @@ route("get", "/tenants/:tenantId/periods/:periodId/export", { access: "tenant", 
   res.send("﻿" + csv);
 });
 
-route("get", "/tenants/:tenantId/members/:membershipId/history", { access: "tenant", summary: "A member's closed months" }, async ({ t, params }) => {
+route("get", "/tenants/:tenantId/members/:membershipId/history", { access: "tenant", summary: "A member's months with cost breakdown" }, async ({ t, params }) => {
   const rows = await db.periodMember.findMany({
     where: { tenantId: t.tenantId, membershipId: params.membershipId },
     include: { period: true },
     orderBy: [{ period: { year: "desc" } }, { period: { month: "desc" } }],
   });
-  return rows.map((r) => ({ periodId: r.periodId, year: r.period.year, month: r.period.month, status: r.period.status, openingBalance: r.openingBalance, closingBalance: r.closingBalance }));
+  const out = [];
+  for (const r of rows) {
+    const statement = await periodStatement(db, r.period);
+    const m = statement.members.find((x) => x.id === params.membershipId);
+    out.push({
+      periodId: r.periodId,
+      year: r.period.year,
+      month: r.period.month,
+      status: r.period.status,
+      openingBalance: r.openingBalance,
+      closingBalance: r.closingBalance ?? m?.balance ?? null,
+      deposits: m?.deposits ?? 0,
+      mealCost: m?.mealCost ?? 0,
+      rent: m?.shares.RENT ?? 0,
+      utility: m?.shares.UTILITY ?? 0,
+      bua: m?.shares.BUA ?? 0,
+      other: m?.shares.OTHER ?? 0,
+      balance: m?.balance ?? r.closingBalance ?? 0,
+      advance: Math.max(0, m?.balance ?? 0),
+      due: Math.max(0, -(m?.balance ?? 0)),
+    });
+  }
+  return out;
 });

@@ -110,22 +110,46 @@ export const bazarSchema = z.object({
 });
 export const voidSchema = z.object({ reason: text(300) });
 
-export const transactionSchema = z
-  .object({
+const txTypes = z.enum(["DEPOSIT", "REFUND", "WITHDRAWAL", "REIMBURSEMENT", "ADJUSTMENT"]);
+const signedAmount = z.number().int().min(-2_000_000_000).max(2_000_000_000);
+
+/** Deposits and adjustments may be negative (money taken / balance correction). */
+const refineTxAmount = <T extends { type: z.infer<typeof txTypes>; amount: number; note?: string | null }>(schema: z.ZodType<T>) =>
+  schema
+    .refine((v) => v.amount !== 0, { path: ["amount"], message: "Amount cannot be zero" })
+    .refine((v) => v.type === "ADJUSTMENT" || v.type === "DEPOSIT" || v.amount > 0, {
+      path: ["amount"],
+      message: "Amount must be positive",
+    })
+    .refine((v) => v.type !== "ADJUSTMENT" || !!v.note, { path: ["note"], message: "Adjustments need a reason" });
+
+export const transactionSchema = refineTxAmount(
+  z.object({
     periodId: id,
     membershipId: id,
-    type: z.enum(["DEPOSIT", "REFUND", "WITHDRAWAL", "REIMBURSEMENT", "ADJUSTMENT"]),
+    type: txTypes,
     fund: z.enum(FUNDS).default("GENERAL"),
-    amount: z.number().int().min(-2_000_000_000).max(2_000_000_000),
+    amount: signedAmount,
     method: z.enum(PAY_METHODS).default("CASH"),
     reference: optionalText(80),
     note: optionalText(300),
     date: isoDate,
     idempotencyKey,
-  })
-  .refine((v) => v.amount !== 0, { path: ["amount"], message: "Amount cannot be zero" })
-  .refine((v) => v.type === "ADJUSTMENT" || v.amount > 0, { path: ["amount"], message: "Amount must be positive" })
-  .refine((v) => v.type !== "ADJUSTMENT" || !!v.note, { path: ["note"], message: "Adjustments need a reason" });
+  }),
+);
+
+export const transactionUpdateSchema = refineTxAmount(
+  z.object({
+    membershipId: id,
+    type: txTypes,
+    fund: z.enum(FUNDS),
+    amount: signedAmount,
+    method: z.enum(PAY_METHODS),
+    reference: optionalText(80),
+    note: optionalText(300),
+    date: isoDate,
+  }),
+);
 
 const amounts = z.record(id, z.number().int().min(0));
 export const allocationSchema = z.discriminatedUnion("method", [
@@ -155,10 +179,23 @@ export const billPaymentSchema = z.object({
   date: isoDate,
 });
 
+/** Member (or manager on their behalf) marks a share of a bill as paid. */
+export const billSettleSchema = z.object({
+  membershipId: id.optional(),
+  date: isoDate.optional(),
+});
+
 export const nominateSchema = z.object({ periodId: id, nomineeId: id, notes: optionalText(500) });
 export const respondSchema = z.object({ accept: z.boolean() });
 export const appointSchema = z.object({ periodId: id, membershipId: id });
 export const reopenSchema = z.object({ reason: text(300) });
+
+/** Manager assigns who may edit room rent / bua bills this month. Null clears the assignee. */
+export const billAssigneesSchema = z.object({
+  periodId: id,
+  rentAssigneeId: id.nullable().optional(),
+  buaAssigneeId: id.nullable().optional(),
+});
 
 export type AllocationBody = z.infer<typeof allocationSchema>;
 export type BazarBody = z.input<typeof bazarSchema>;

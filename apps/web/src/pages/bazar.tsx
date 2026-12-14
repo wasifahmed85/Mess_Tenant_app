@@ -186,7 +186,7 @@ function BazarForm({ entry, canPickShopper, onClose }: { entry: Entry | null; ca
   return (
     <Dialog title={entry ? "Edit bazar" : t("Add bazar")} onClose={onClose}>
       <form className="space-y-3" onSubmit={handleSubmit((v) => save.mutate(v))}>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2">
           <label><span className="label">Bought by</span>
             <select className="input" {...register("shopperId", { required: true })} disabled={!canPickShopper}>
               {!values.shopperId && <option value="">Choose…</option>}
@@ -207,19 +207,19 @@ function BazarForm({ entry, canPickShopper, onClose }: { entry: Entry | null; ca
         {items.fields.map((field, i) => (
           <fieldset key={field.id} className="rounded-md border border-line p-2">
             <div className="grid grid-cols-6 gap-2">
-              <input className="input col-span-3" placeholder="Item name" aria-label="Item name" required {...register(`items.${i}.name`)} />
-              <select className="input col-span-3" aria-label="Category" {...register(`items.${i}.category`)}>{BAZAR_CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select>
-              <input className="input col-span-1" type="number" step="0.001" min="0.001" placeholder="Qty" aria-label="Quantity" {...register(`items.${i}.quantity`, { onChange: () => recalc(i) })} />
-              <input className="input col-span-1" placeholder="Unit" aria-label="Unit" {...register(`items.${i}.unit`)} />
-              <input className="input col-span-2" type="number" step="0.01" min="0" placeholder="Unit price ৳" aria-label="Unit price" {...register(`items.${i}.unitPrice`, { onChange: () => recalc(i) })} />
-              <input className="input col-span-2" type="number" step="0.01" min="0.01" placeholder="Total ৳" aria-label="Line total" required {...register(`items.${i}.total`)} />
+              <input className="input col-span-6 sm:col-span-3" placeholder="Item name" aria-label="Item name" required {...register(`items.${i}.name`)} />
+              <select className="input col-span-6 sm:col-span-3" aria-label="Category" {...register(`items.${i}.category`)}>{BAZAR_CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select>
+              <input className="input col-span-3 sm:col-span-1" type="number" step="0.001" min="0.001" placeholder="Qty" aria-label="Quantity" {...register(`items.${i}.quantity`, { onChange: () => recalc(i) })} />
+              <input className="input col-span-3 sm:col-span-1" placeholder="Unit" aria-label="Unit" {...register(`items.${i}.unit`)} />
+              <input className="input col-span-3 sm:col-span-2" type="number" step="0.01" min="0" placeholder="Unit price ৳" aria-label="Unit price" {...register(`items.${i}.unitPrice`, { onChange: () => recalc(i) })} />
+              <input className="input col-span-3 sm:col-span-2" type="number" step="0.01" min="0.01" placeholder="Total ৳" aria-label="Line total" required {...register(`items.${i}.total`)} />
             </div>
             {items.fields.length > 1 && <button type="button" className="btn btn-sm btn-danger mt-1 border-0" onClick={() => items.remove(i)}><Trash2 size={13} />Remove item</button>}
           </fieldset>
         ))}
         <button type="button" className="btn btn-sm" onClick={() => items.append(blank)}><Plus size={13} />Add another item</button>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2">
           <label><span className="label">Extra cost (transport etc.)</span><input type="number" step="0.01" min="0" className="input" {...register("extraCost")} /></label>
           <label><span className="label">Note</span><input className="input" {...register("note")} /></label>
         </div>

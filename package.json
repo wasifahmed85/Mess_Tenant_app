@@ -11,6 +11,7 @@
     "db:dev": "pnpm --filter @messmate/api db:dev",
     "db:migrate": "pnpm --filter @messmate/api db:migrate",
     "seed:admin": "pnpm --filter @messmate/api seed:admin",
+    "seed:demo": "pnpm --filter @messmate/api seed:demo",
     "import:sheet": "pnpm --filter @messmate/api import:sheet"
   },
   "devDependencies": {

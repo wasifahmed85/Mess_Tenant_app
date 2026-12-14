@@ -54,8 +54,38 @@ export const requireOwner = (t: TenantContext) => {
 export const isManagerOf = (t: TenantContext, period: Pick<AccountingPeriod, "managerId">) =>
   !!t.membership && t.membership.id === period.managerId;
 
+export type BillKind = "RENT" | "UTILITY" | "BUA" | "OTHER";
+
+/** Manager, or the member assigned to collect that bill kind this month. */
+export const canManageBillKind = (
+  t: TenantContext,
+  period: Pick<AccountingPeriod, "managerId" | "rentAssigneeId" | "buaAssigneeId">,
+  kind: BillKind,
+) => {
+  if (t.isSuper || isManagerOf(t, period)) return true;
+  const me = t.membership?.id;
+  if (!me) return false;
+  if (kind === "RENT") return period.rentAssigneeId === me;
+  if (kind === "BUA") return period.buaAssigneeId === me;
+  return false;
+};
+
 export const requireManager = (t: TenantContext, period: Pick<AccountingPeriod, "managerId">) => {
   if (!t.isSuper && !isManagerOf(t, period)) throw forbidden("Only this month's manager can do this");
+};
+
+export const requireBillManager = (
+  t: TenantContext,
+  period: Pick<AccountingPeriod, "managerId" | "rentAssigneeId" | "buaAssigneeId">,
+  kind: BillKind,
+) => {
+  if (!canManageBillKind(t, period, kind)) {
+    throw forbidden(
+      kind === "RENT" || kind === "BUA"
+        ? `Only this month's manager or the ${kind === "RENT" ? "room rent" : "bua"} collector can do this`
+        : "Only this month's manager can do this",
+    );
+  }
 };
 
 /** Loads a period of this mess (and only this mess). */
@@ -75,6 +105,13 @@ export async function getOpenPeriod(client: Tx, t: TenantContext, periodId: stri
 export async function getManagedPeriod(client: Tx, t: TenantContext, periodId: string) {
   const period = await getOpenPeriod(client, t, periodId);
   requireManager(t, period);
+  return period;
+}
+
+/** Open period where the caller may manage bills of this kind. */
+export async function getBillManagedPeriod(client: Tx, t: TenantContext, periodId: string, kind: BillKind) {
+  const period = await getOpenPeriod(client, t, periodId);
+  requireBillManager(t, period, kind);
   return period;
 }
 

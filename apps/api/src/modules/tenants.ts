@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   appointSchema,
+  billAssigneesSchema,
   createTenantSchema,
   joinSchema,
   mealTypeSchema,
@@ -10,7 +11,7 @@ import {
   updateTenantSchema,
 } from "@messmate/validation";
 import { db, Tx, withTenantLock } from "../db";
-import { getOpenPeriod, getPeriod, requireOwner, TenantContext, isManagerOf } from "../lib/context";
+import { getOpenPeriod, getPeriod, requireOwner, TenantContext, isManagerOf, requireManager } from "../lib/context";
 import { badRequest, conflict, forbidden, notFound } from "../lib/errors";
 import { audit, notify, publish } from "../lib/events";
 import { route } from "../lib/route";
@@ -124,7 +125,16 @@ route("get", "/tenants/:tenantId", { access: "tenant", summary: "Workspace, mont
     db.accountingPeriod.findMany({
       where: { tenantId: t.tenantId },
       orderBy: [{ year: "desc" }, { month: "desc" }],
-      select: { id: true, year: true, month: true, status: true, managerId: true, closedAt: true },
+      select: {
+        id: true,
+        year: true,
+        month: true,
+        status: true,
+        managerId: true,
+        rentAssigneeId: true,
+        buaAssigneeId: true,
+        closedAt: true,
+      },
     }),
     db.membership.findMany({ where: { tenantId: t.tenantId }, orderBy: { code: "asc" } }),
     db.mealType.findMany({ where: { tenantId: t.tenantId }, orderBy: [{ sort: "asc" }, { name: "asc" }] }),
@@ -274,19 +284,57 @@ route("post", "/tenants/:tenantId/transfer-ownership", { access: "tenant", summa
   publish(t.tenantId);
 });
 
-route("post", "/tenants/:tenantId/manager", { access: "tenant", summary: "Owner appoints a month's manager", body: appointSchema }, async ({ t, body }) => {
-  requireOwner(t);
+route("post", "/tenants/:tenantId/manager", { access: "tenant", summary: "Owner or current manager appoints this month's manager", body: appointSchema }, async ({ t, body }) => {
   await withTenantLock(t.tenantId, async (tx) => {
-    const period = await getPeriod(tx, t, body.periodId);
-    if (period.status === "CLOSED") throw conflict("This month is closed");
+    const period = await getOpenPeriod(tx, t, body.periodId);
+    if (!t.isOwner && !t.isSuper) requireManager(t, period);
     const member = await tx.periodMember.findFirst({
-      where: { periodId: period.id, membershipId: body.membershipId, membership: { leftAt: null } },
+      where: { periodId: period.id, membershipId: body.membershipId, membership: { leftAt: null, userId: { not: null } } },
       include: { membership: true },
     });
-    if (!member) throw badRequest("Choose an active member of this month");
+    if (!member) throw badRequest("Choose an active member with an account");
     await assignManager(tx, t, period.id, member.membershipId);
     await audit(tx, t, { action: "manager.appoint", entity: "AccountingPeriod", entityId: period.id, before: { managerId: period.managerId }, after: { managerId: member.membershipId } });
     await notify(tx, t, "manager.changed", `${member.membership.name} is now the manager`);
+  });
+  publish(t.tenantId);
+});
+
+route("post", "/tenants/:tenantId/bill-assignees", { access: "tenant", summary: "Assign room-rent / bua collectors for a month", body: billAssigneesSchema }, async ({ t, body }) => {
+  await withTenantLock(t.tenantId, async (tx) => {
+    const period = await getOpenPeriod(tx, t, body.periodId);
+    if (!t.isOwner && !t.isSuper) requireManager(t, period);
+    const active = await tx.periodMember.findMany({
+      where: { periodId: period.id, membership: { leftAt: null } },
+      select: { membershipId: true },
+    });
+    const allowed = new Set(active.map((m) => m.membershipId));
+    const check = (id: string | null | undefined, label: string) => {
+      if (id === undefined) return;
+      if (id === null) return;
+      if (!allowed.has(id)) throw badRequest(`${label} must be an active member of this month`);
+    };
+    check(body.rentAssigneeId, "Room rent collector");
+    check(body.buaAssigneeId, "Bua bill collector");
+    const before = { rentAssigneeId: period.rentAssigneeId, buaAssigneeId: period.buaAssigneeId };
+    const updated = await tx.accountingPeriod.update({
+      where: { id: period.id },
+      data: {
+        ...(body.rentAssigneeId !== undefined && { rentAssigneeId: body.rentAssigneeId }),
+        ...(body.buaAssigneeId !== undefined && { buaAssigneeId: body.buaAssigneeId }),
+      },
+    });
+    await audit(tx, t, {
+      action: "bill.assignees",
+      entity: "AccountingPeriod",
+      entityId: period.id,
+      before,
+      after: { rentAssigneeId: updated.rentAssigneeId, buaAssigneeId: updated.buaAssigneeId },
+    });
+    const notifyIds = [updated.rentAssigneeId, updated.buaAssigneeId].filter(Boolean) as string[];
+    if (notifyIds.length) {
+      await notify(tx, t, "bill.assignees", "You were assigned to collect room rent and/or bua bills this month", notifyIds);
+    }
   });
   publish(t.tenantId);
 });

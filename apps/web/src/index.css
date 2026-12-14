@@ -111,6 +111,102 @@ body {
   }
 }
 
+/* Touch screens: bigger targets, and 16px fields so iOS does not zoom on focus. */
+select.input {
+  min-width: 0;
+  max-width: 100%;
+}
+@media (max-width: 1023px) {
+  .btn-sm {
+    min-height: 36px;
+    min-width: 36px;
+  }
+  .table td > button:not(.btn) {
+    min-height: 32px;
+  }
+}
+@media (max-width: 767px) {
+  .input {
+    font-size: 16px;
+  }
+}
+
+.table pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+[role="tablist"] {
+  flex-wrap: wrap;
+}
+/* Tablets and laptops: let cells wrap before the table starts to scroll. */
+@media (min-width: 640px) and (max-width: 1439px) {
+  .table :is(th, td) {
+    padding-inline: 0.375rem;
+    white-space: normal;
+  }
+}
+
+/* Phones: one card per table row instead of sideways scrolling. Labels come from lib/stack-tables.ts.
+   Unlayered on purpose, so it wins over the utility classes on individual cells. */
+@media screen and (max-width: 639px) {
+  .table,
+  .table tbody,
+  .table tfoot,
+  .table tr {
+    display: block;
+  }
+  .table thead {
+    display: none;
+  }
+  .table tr {
+    border-bottom: 1px solid var(--line);
+    padding: 0.625rem 0.75rem;
+  }
+  .table tr:last-child {
+    border-bottom: 0;
+  }
+  .table :is(tbody, tfoot) tr > * {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: flex-end;
+    gap: 0.375rem;
+    max-width: none;
+    border: 0;
+    padding: 0.125rem 0;
+    overflow: visible;
+    white-space: normal;
+    text-align: right;
+    overflow-wrap: anywhere;
+  }
+  .table :is(tbody, tfoot) tr > *::before {
+    content: attr(data-label);
+    margin-right: auto;
+    padding-right: 0.5rem;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 400;
+    text-align: left;
+  }
+  /* The first cell names the row (member, date, bill). */
+  .table :is(tbody, tfoot) tr > :first-child {
+    justify-content: flex-start;
+    text-align: left;
+    font-weight: 600;
+  }
+  .table :is(tbody, tfoot) tr > :first-child::before {
+    content: none;
+  }
+  .table :is(tbody, tfoot) tr > :empty,
+  .table :is(tbody, tfoot) tr > [data-empty]:not(:first-child) {
+    display: none;
+  }
+  .table td > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+}
+
 :focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;

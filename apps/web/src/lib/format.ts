@@ -18,8 +18,8 @@ export const dateText = (iso: string) =>
 export const dateTimeText = (iso: string) =>
   new Intl.DateTimeFormat(locale(), { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Dhaka" }).format(new Date(iso));
 
-export const monthName = (p: { year: number; month: number }) =>
-  new Intl.DateTimeFormat(locale(), { month: "long", year: "numeric", timeZone: "UTC" }).format(Date.UTC(p.year, p.month - 1, 1));
+export const monthName = (p: { year: number; month: number }, month: "long" | "short" = "long") =>
+  new Intl.DateTimeFormat(locale(), { month, year: "numeric", timeZone: "UTC" }).format(Date.UTC(p.year, p.month - 1, 1));
 
 export const todayDhaka = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dhaka" }).format(new Date());
 

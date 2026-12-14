@@ -12,7 +12,16 @@ export const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 15_000, retry: 1, refetchOnWindowFocus: true } },
 });
 
-export type Period = { id: string; year: number; month: number; status: "OPEN" | "REVIEW" | "CLOSED"; managerId: string; closedAt: string | null };
+export type Period = {
+  id: string;
+  year: number;
+  month: number;
+  status: "OPEN" | "REVIEW" | "CLOSED";
+  managerId: string;
+  rentAssigneeId?: string | null;
+  buaAssigneeId?: string | null;
+  closedAt: string | null;
+};
 export type Member = { id: string; name: string; code: number; room: string | null; phone: string | null; role: "OWNER" | "MEMBER"; joinedAt: string; leftAt: string | null; hasAccount: boolean };
 export type MealType = { id: string; name: string; weight: number; active: boolean };
 export type Workspace = {
@@ -51,12 +60,20 @@ export function useWorkspace() {
   // Default to the oldest month that is still open: that is the one being worked on.
   const period = ws?.periods.find((p) => p.id === periodId) ?? [...(ws?.periods ?? [])].reverse().find((p) => p.status !== "CLOSED") ?? ws?.periods[0];
   const manages = !!ws && !!period && (ws.me.isSuperAdmin || ws.me.membershipId === period.managerId);
+  const open = period?.status !== "CLOSED";
+  const me = ws?.me.membershipId;
+  const canManageRent = !!ws && !!period && open && (manages || me === period.rentAssigneeId);
+  const canManageBua = !!ws && !!period && open && (manages || me === period.buaAssigneeId);
   return {
     ...query,
     ws,
     period,
     manages,
-    canWrite: manages && period?.status !== "CLOSED",
+    canWrite: manages && open,
+    canManageRent,
+    canManageBua,
+    canManageBill: (kind: "RENT" | "UTILITY" | "BUA" | "OTHER") =>
+      kind === "RENT" ? canManageRent : kind === "BUA" ? canManageBua : !!(manages && open),
     base: `/tenants/${tenantId}`,
     memberName: (id: string) => ws?.members.find((m) => m.id === id)?.name ?? "—",
   };

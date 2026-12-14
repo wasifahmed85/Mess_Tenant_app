@@ -227,7 +227,7 @@ function BulkFill({ date, members, dates, onApply, onClose }: { date: string; da
   return (
     <Dialog title="Bulk fill" onClose={onClose}>
       <p className="mb-3 text-sm text-muted">Sets the same number for all {members.length} active members. Nothing is stored until you press Save.</p>
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         <label><span className="label">From</span><input type="date" className="input" value={from} min={dates[0]} max={dates.at(-1)} onChange={(e) => setFrom(e.target.value)} /></label>
         <label><span className="label">To</span><input type="date" className="input" value={to} min={from} max={dates.at(-1)} onChange={(e) => setTo(e.target.value)} /></label>
         <label><span className="label">Meals</span><input type="number" step="0.5" min="0" max="20" className="input" value={value} onChange={(e) => setValue(e.target.value)} /></label>

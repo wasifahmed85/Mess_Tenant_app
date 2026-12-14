@@ -10,6 +10,7 @@ import { io } from "socket.io-client";
 import { api, queryClient, useTenantQuery, useWorkspace } from "../lib/api";
 import { monthName } from "../lib/format";
 import { useT } from "../lib/i18n";
+import { useStackedTables } from "../lib/stack-tables";
 import { useStore } from "../lib/store";
 import { Badge, Skeleton } from "./ui";
 
@@ -41,6 +42,7 @@ export function Shell() {
   const [drawer, setDrawer] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
+  const mainRef = useStackedTables();
 
   const me = useQuery({ queryKey: ["me"], queryFn: () => api.get<Me>("/users/me") });
   const { ws, period } = useWorkspace();
@@ -140,22 +142,22 @@ export function Shell() {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="no-print sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-line bg-surface px-3 md:px-5">
+        <header className="no-print sticky top-0 z-20 flex h-14 items-center gap-1 border-b border-line bg-surface px-2 sm:gap-2 sm:px-3 md:px-5">
           <button className="btn btn-sm border-0 lg:hidden" onClick={() => setDrawer(true)} aria-label="Open menu"><Menu size={18} /></button>
           <div className="hidden min-w-0 truncate text-sm text-muted md:block">
             {ws?.name}
             <span className="px-1.5">/</span>
             <span className="text-ink">{current ? t(current) : section === "admin" ? t("Platform") : section === "profile" ? t("Profile") : ""}</span>
           </div>
-          <div className="ml-auto flex items-center gap-1.5">
+          <div className="ml-auto flex min-w-0 items-center gap-1 sm:gap-1.5">
             {ws && period && (
               <>
                 <span className="hidden text-xs text-muted xl:inline">
                   {t("Manager")}: <b className="font-medium text-ink">{ws.members.find((m) => m.id === period.managerId)?.name}</b>
                 </span>
                 {period.status === "CLOSED" && <Badge tone="warn">{t("Closed")}</Badge>}
-                <select aria-label="Accounting month" className="input w-auto py-1.5" value={period.id} onChange={(e) => mayLeave() && setPeriod(e.target.value)}>
-                  {ws.periods.map((p) => <option key={p.id} value={p.id}>{monthName(p)}</option>)}
+                <select aria-label="Accounting month" className="input w-auto min-w-0 py-1.5" value={period.id} onChange={(e) => mayLeave() && setPeriod(e.target.value)}>
+                  {ws.periods.map((p) => <option key={p.id} value={p.id}>{monthName(p, "short")}</option>)}
                 </select>
               </>
             )}
@@ -170,7 +172,7 @@ export function Shell() {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1400px] flex-1 p-3 pb-24 md:p-5 lg:pb-8">
+        <main ref={mainRef} className="mx-auto w-full max-w-[1400px] flex-1 p-3 pb-24 md:p-5 lg:pb-8">
           {ws?.suspended && <p className="mb-3 rounded-md border border-line bg-surface-2 px-3 py-2 text-sm text-warning">This mess is suspended and read-only.</p>}
           {!tenantId && !free ? (me.data?.workspaces.length ? <Skeleton /> : <Navigate to={user?.isSuperAdmin ? "/app/admin" : "/app/start"} replace />) : !free && (!ws || !period) ? <Skeleton /> : <Outlet key={`${tenantId}:${period?.id}`} />}
         </main>

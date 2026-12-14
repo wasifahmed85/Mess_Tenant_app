@@ -16,7 +16,20 @@ type Data = {
   categories: { category: string; total: number }[];
   recentBazar: { id: string; date: string; shopper: string; total: number; items: string }[];
   activity: { at: string; kind: string; who: string; amount: number }[];
-  unpaidBills: { id: string; category: string; due: number; dueDate: string | null }[];
+  unpaidBills: {
+    id: string;
+    kind: string;
+    category: string;
+    due: number;
+    dueDate: string | null;
+    overdue: boolean;
+    myPending: number;
+  }[];
+  warnings: { level: "danger" | "warn"; message: string; reason?: string; href: string }[];
+  dueReasons: { key: string; label: string; amount: number; note?: string; href?: string; overdue?: boolean }[];
+  myMoneyIn: { opening: number; deposits: number; credits: number; adjustments: number; moneyIn: number; balance: number } | null;
+  owingMembers: { id: string; name: string; balance: number }[];
+  advanceMembers: { id: string; name: string; balance: number }[];
   previous: { year: number; month: number; mealRate: number | null; mealExpense: number; totalMeals: number; totalBills: number } | null;
 };
 
@@ -36,7 +49,6 @@ export function Dashboard() {
   const prev = data.previous;
   const change = (now: number, before: number | null | undefined) =>
     prev && before ? `${now >= before ? "+" : "−"}${num(Math.abs(((now - before) / before) * 100), 1)}% from ${monthName(prev)}` : undefined;
-  // Read from the statement, not total / members: custom, percentage and room splits give different shares.
   const perPerson = (kind: keyof Statement["billTotals"]) => {
     const paying = s.members.map((m) => m.shares[kind]).filter(Boolean);
     const count = paying.length || s.members.filter((m) => m.sharesBills).length;
@@ -59,11 +71,31 @@ export function Dashboard() {
         </>
       }
     >
+      {!!data.warnings?.length && (
+        <div className="space-y-2">
+          {data.warnings.map((w, i) => (
+            <Link
+              key={`${w.href}-${i}`}
+              to={w.href}
+              className={`card flex flex-wrap items-start justify-between gap-2 border-l-4 px-4 py-3 no-underline ${
+                w.level === "danger" ? "border-l-danger" : "border-l-warning"
+              }`}
+            >
+              <div>
+                <div className={`font-medium ${w.level === "danger" ? "text-danger" : "text-warning"}`}>{w.message}</div>
+                {w.reason && <div className="mt-0.5 text-xs text-muted">{w.reason}</div>}
+              </div>
+              <span className="btn btn-sm">{t("View")}</span>
+            </Link>
+          ))}
+        </div>
+      )}
+
       {me && (
         <div className="card flex flex-wrap items-center justify-between gap-3 border-l-4 border-l-primary px-4 py-3">
           <div>
             <div className="text-xs text-muted">{t("My account")}</div>
-            <div className="text-2xl font-semibold"><Money value={me.balance} signed /></div>
+            <div className={`text-2xl font-semibold ${me.balance < 0 ? "text-danger" : ""}`}><Money value={me.balance} signed /></div>
           </div>
           <div className="num text-sm text-muted">
             {num(me.meals)} {t("Meals")} · {t("Meal cost")} {taka(me.mealCost)} · {t("Other bills")} {taka(me.sharedCost)}
@@ -71,6 +103,94 @@ export function Dashboard() {
           <Link className="btn btn-sm" to="/app/account">{t("Details")}</Link>
         </div>
       )}
+
+      {(data.dueReasons?.length > 0 || (data.myMoneyIn && data.myMoneyIn.balance !== 0)) && (
+        <div className="grid gap-5 lg:grid-cols-2">
+          <Card title="Why you owe / what was charged" pad={false}>
+            {data.dueReasons.length ? (
+              <table className="table">
+                <thead><tr><th>Reason</th><th>Note</th><th className="text-right!">{t("Amount")}</th></tr></thead>
+                <tbody>
+                  {data.dueReasons.map((r) => (
+                    <tr key={r.key}>
+                      <td>
+                        {r.href ? <Link className="font-medium hover:text-primary" to={r.href}>{t(r.label)}</Link> : t(r.label)}
+                        {r.overdue && <> <Badge tone="bad">overdue</Badge></>}
+                      </td>
+                      <td className="text-muted">{r.note ?? "—"}</td>
+                      <td className="r font-medium">{taka(r.amount)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : <Empty>No charges this month.</Empty>}
+          </Card>
+          <Card title="Your money in" pad={false}>
+            {data.myMoneyIn ? (
+              <table className="table">
+                <tbody>
+                  <tr><td>Opening / advance</td><td className="r"><Money value={data.myMoneyIn.opening} signed /></td></tr>
+                  <tr><td>{t("Deposited")}</td><td className="r">{taka(data.myMoneyIn.deposits)}</td></tr>
+                  <tr><td>Own-pocket credit</td><td className="r">{taka(data.myMoneyIn.credits)}</td></tr>
+                  <tr><td>Adjustments</td><td className="r"><Money value={data.myMoneyIn.adjustments} signed /></td></tr>
+                  <tr><td className="font-medium">Total money in</td><td className="r font-semibold">{taka(data.myMoneyIn.moneyIn)}</td></tr>
+                  <tr>
+                    <td className="font-medium">{data.myMoneyIn.balance < 0 ? t("Due") : t("Credit")}</td>
+                    <td className={`r font-semibold ${data.myMoneyIn.balance < 0 ? "text-danger" : "text-success"}`}>
+                      <Money value={data.myMoneyIn.balance} signed />
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            ) : <Empty>No account in this mess.</Empty>}
+          </Card>
+        </div>
+      )}
+
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Card title="Members with dues" pad={false}>
+          {data.owingMembers?.length ? (
+            <table className="table">
+              <thead><tr><th>{t("Member")}</th><th className="text-right!">{t("Due")}</th></tr></thead>
+              <tbody>
+                {data.owingMembers.map((m) => (
+                  <tr key={m.id}>
+                    <td><Link className="hover:text-primary" to={`/app/members/${m.id}`}>{m.name}</Link></td>
+                    <td className="r font-medium text-danger">{taka(Math.abs(m.balance))}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : <Empty>Nobody owes money.</Empty>}
+        </Card>
+        <Card title={t("Unpaid bills")} pad={false}>
+          {data.unpaidBills.length ? (
+            <table className="table">
+              <thead><tr><th>Bill</th><th>Why pending</th><th className="text-right!">{t("Amount")}</th></tr></thead>
+              <tbody>
+                {data.unpaidBills.map((b) => (
+                  <tr key={b.id}>
+                    <td>
+                      <Badge tone={b.kind === "RENT" || b.kind === "BUA" ? "warn" : "neutral"}>{b.kind.toLowerCase()}</Badge>{" "}
+                      {b.category}
+                      {b.overdue && <> <Badge tone="bad">overdue</Badge></>}
+                    </td>
+                    <td className="text-muted">
+                      {b.overdue
+                        ? `Past ${b.kind === "RENT" ? "5th" : b.kind === "BUA" ? "10th" : "due date"}`
+                        : b.dueDate
+                          ? `Due ${dateText(b.dueDate)}`
+                          : "Awaiting payment / mark done"}
+                      {b.myPending > 0 && ` · your share ${taka(b.myPending)}`}
+                    </td>
+                    <td className="r font-medium text-danger">{taka(b.due)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : <Empty>All bills are paid.</Empty>}
+        </Card>
+      </div>
 
       <StatGrid>
         <Stat label={t("Meal rate")} value={rate(s.mealRate)} note={change(s.mealRate ?? 0, prev?.mealRate)} />
@@ -97,21 +217,24 @@ export function Dashboard() {
         <Card title="Meals by day" className="xl:col-span-2">
           {meals ? <MealsChart data={data.daily.filter((d) => d.meals)} /> : <Empty>No meals entered yet.</Empty>}
         </Card>
-        <Card title={t("Unpaid bills")} pad={false}>
-          {data.unpaidBills.length ? (
+        <Card title="Member advances" pad={false}>
+          {data.advanceMembers?.length ? (
             <table className="table">
               <tbody>
-                {data.unpaidBills.map((b) => (
-                  <tr key={b.id}><td>{b.category}</td><td className="text-muted">{b.dueDate ? `due ${dateText(b.dueDate)}` : ""}</td><td className="r">{taka(b.due)}</td></tr>
+                {data.advanceMembers.slice(0, 8).map((m) => (
+                  <tr key={m.id}>
+                    <td>{m.name}</td>
+                    <td className="r text-success">{taka(m.balance)}</td>
+                  </tr>
                 ))}
               </tbody>
             </table>
-          ) : <Empty>All bills are paid.</Empty>}
+          ) : <Empty>No advances.</Empty>}
         </Card>
       </div>
 
       <Card title={t("Member balances")} pad={false} extra={<Link className="text-xs text-primary" to="/app/reports">Full statement</Link>}>
-        <BalanceTable rows={s.members} />
+        <BalanceTable rows={[...s.members].sort((a, b) => a.balance - b.balance)} />
       </Card>
 
       <div className="grid gap-5 lg:grid-cols-2">

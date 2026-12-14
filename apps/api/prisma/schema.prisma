@@ -178,6 +178,10 @@ model AccountingPeriod {
   month       Int
   status      PeriodStatus @default(OPEN)
   managerId   String
+  /// Member who may create/edit/collect house rent for this month (optional).
+  rentAssigneeId String?
+  /// Member who may create/edit/collect bua bills for this month (optional).
+  buaAssigneeId  String?
   openingCash Int          @default(0)
   closingCash Int?
   closedAt    DateTime?

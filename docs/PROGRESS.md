@@ -12,13 +12,13 @@ Last updated: 14 December 2026.
 | Web: sign in, dashboard, meal grid save, add bazar, members, platform admin, open a mess as super admin | clicked through in a browser |
 | Web: Bangla, dark theme, 375 px width | looked at dashboard, meals and members |
 | Production build of API and web | `pnpm build`; the built API answered `/health` |
+| CI on GitHub (install, typecheck, test, build) | first run on `main` passed on 14 December 2026 |
 
 Web pages that exist but were not clicked through: register, password reset, deposits and transactions, the bill pages, reports, monthly accounts, manager handover, settings, profile, notifications, activity log.
 
 ## Written but not run
 
 - Dockerfiles and compose file (`docker compose config` passes; images never built, Docker was not running).
-- CI workflow (not pushed to GitHub).
 
 ## Not built
 

@@ -1,8 +1,8 @@
-import { ArrowDown, ArrowUp, Trash2, UserPlus } from "lucide-react";
+import { ArrowDown, ArrowUp, Download, Trash2, UserPlus } from "lucide-react";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { Badge, Card, Dialog, Empty, ErrorText, FormDialog, Money, Page, Skeleton, Stat, StatGrid } from "../components/ui";
-import { api, Member, Row, Statement, useAction, useTenantQuery, useWorkspace } from "../lib/api";
+import { api, Member, Row, saveFile, Statement, useAction, useTenantQuery, useWorkspace } from "../lib/api";
 import { dateText, defaultDate, monthName, num, rate, taka, toPoisha } from "../lib/format";
 import { useT } from "../lib/i18n";
 
@@ -326,10 +326,11 @@ type Bill = {
 type Grid = { entries: { membershipId: string; mealTypeId: string; date: string; quantity: number; weight: number }[] };
 type History = {
   periodId: string; year: number; month: number; status: string; openingBalance: number; closingBalance: number | null;
-  deposits: number; mealCost: number; rent: number; utility: number; bua: number; other: number; balance: number; advance: number; due: number;
+  deposits: number; mealCost: number; rent: number; rentPaid?: number; rentPending?: number;
+  utility: number; bua: number; other: number; balance: number; advance: number; due: number;
 }[];
 
-const TABS = ["Overview", "Meal History", "Deposit History", "Bazar History", "Bills", "Transactions", "Monthly Reports"] as const;
+const TABS = ["Overview", "Meal History", "Deposit History", "Bazar History", "Bills", "Rent & advance", "Transactions", "Monthly Reports"] as const;
 
 export function MyAccount() {
   const { ws } = useWorkspace();
@@ -358,6 +359,7 @@ function MemberView({ id }: { id: string }) {
   const history = useTenantQuery<History>(`/members/${id}/history`);
   const active = useAction((v: boolean) => api.patch(`${base}/members/${id}`, { active: v }));
   const settle = useAction((billId: string) => api.post(`${base}/bills/${billId}/settle`, { membershipId: id }));
+  const [pdfError, setPdfError] = useState<unknown>(null);
 
   const member = ws?.members.find((m) => m.id === id);
   if (!ws || !period || !statement.data) return <Skeleton />;
@@ -368,6 +370,12 @@ function MemberView({ id }: { id: string }) {
   const byType = ws.mealTypes.map((type) => ({ type, total: meals.filter((e) => e.mealTypeId === type.id).reduce((s, e) => s + e.quantity / 100, 0) })).filter((x) => x.total || x.type.active);
   const canAdmin = ws.me.isOwner || manages;
   const isSelf = id === ws.me.membershipId;
+  const canDownloadPdf = isSelf || canAdmin || ws.me.isSuperAdmin;
+  const downloadPdf = () =>
+    saveFile(
+      `${base}/periods/${period.id}/members/${id}/export.pdf`,
+      `my-statement-${period.year}-${String(period.month).padStart(2, "0")}-${member.code}.pdf`,
+    ).then(() => setPdfError(null), setPdfError);
   const pendingShares = (bills.data ?? [])
     .map((b) => ({ bill: b, st: b.settlements?.[id] }))
     .filter((x) => x.st && !x.st.done && x.st.share > 0);
@@ -393,7 +401,10 @@ function MemberView({ id }: { id: string }) {
       hint={`ID ${member.code}${member.room ? ` · Room ${member.room}` : ""}${member.phone ? ` · ${member.phone}` : ""} · joined ${dateText(member.joinedAt)} · ${monthName(period)}`}
       actions={
         <>
-          {canWrite && <button className="btn btn-primary" onClick={() => { setTxType("DEPOSIT"); setDialog("tx"); }}>{t("Add deposit")}</button>}
+          {canDownloadPdf && row && (
+            <button className="btn btn-primary" onClick={() => downloadPdf()}><Download size={15} />My PDF</button>
+          )}
+          {canWrite && <button className="btn" onClick={() => { setTxType("DEPOSIT"); setDialog("tx"); }}>{t("Add deposit")}</button>}
           {canWrite && <button className="btn" onClick={() => { setTxType("REFUND"); setDialog("tx"); }}>Refund / withdraw</button>}
           {canWrite && <button className="btn" onClick={() => { setTxType("ADJUSTMENT"); setDialog("tx"); }}>Adjustment</button>}
           {(canAdmin || id === ws.me.membershipId) && <button className="btn" onClick={() => setDialog("profile")}>Edit profile</button>}
@@ -405,12 +416,12 @@ function MemberView({ id }: { id: string }) {
         </>
       }
     >
-      <ErrorText error={active.error ?? settle.error} />
+      <ErrorText error={active.error ?? settle.error ?? pdfError} />
       <div className="no-print flex gap-1 overflow-x-auto border-b border-line" role="tablist">
         {TABS.map((name) => (
           <button key={name} role="tab" aria-selected={tab === name} onClick={() => setTab(name)}
             className={`cursor-pointer border-b-2 px-3 py-2 text-sm whitespace-nowrap ${tab === name ? "border-primary font-medium text-ink" : "border-transparent text-muted"}`}>
-            {name}
+            {t(name)}
           </button>
         ))}
       </div>
@@ -424,7 +435,7 @@ function MemberView({ id }: { id: string }) {
           </div>
 
           {pendingShares.length > 0 && (isSelf || canAdmin) && (
-            <Card title="Pending bills to mark done" pad={false}>
+            <Card title="Pending bills — mark paid when money is given" pad={false}>
               <table className="table">
                 <thead><tr><th>Bill</th><th>Why</th><th className="text-right!">Your share</th><th /></tr></thead>
                 <tbody>
@@ -432,13 +443,13 @@ function MemberView({ id }: { id: string }) {
                     <tr key={b.id}>
                       <td><Badge>{b.kind.toLowerCase()}</Badge> {b.category}</td>
                       <td className="text-muted">
-                        {b.kind === "RENT" ? "Room rent · last date 5th" : b.kind === "BUA" ? "Bua bill · last date 10th" : "Awaiting mark done"}
+                        {b.kind === "RENT" ? "Room rent · last date 5th" : b.kind === "BUA" ? "Bua bill · last date 10th" : "Awaiting payment"}
                         {b.dueDate ? ` · due ${dateText(b.dueDate)}` : ""}
                       </td>
                       <td className="r font-medium text-danger">{taka(st!.pending)}</td>
                       <td className="text-right">
                         <button className="btn btn-sm btn-primary" disabled={settle.isPending} onClick={() => settle.mutate(b.id)}>
-                          Mark done
+                          Mark paid
                         </button>
                       </td>
                     </tr>
@@ -518,12 +529,12 @@ function MemberView({ id }: { id: string }) {
                   <tr key={b.id}>
                     <td>{dateText(b.billDate)}</td>
                     <td>{b.category} <Badge>{b.kind.toLowerCase()}</Badge></td>
-                    <td>{st ? <Badge tone={st.done ? "good" : "bad"}>{st.done ? "done" : "pending"}</Badge> : <Badge>{(b.status ?? "pending").toLowerCase()}</Badge>}</td>
+                    <td>{st ? <Badge tone={st.done ? "good" : "bad"}>{st.done ? "paid" : "pending"}</Badge> : <Badge>{(b.status === "PAID" ? "paid" : b.status === "PARTIAL" ? "partial" : "pending")}</Badge>}</td>
                     <td className="r">{taka(b.amount)}</td>
                     <td className="r">{taka(b.shares[id]!)}</td>
                     <td className="text-right">
                       {(isSelf || canAdmin) && st && !st.done && (
-                        <button className="btn btn-sm btn-primary" disabled={settle.isPending} onClick={() => settle.mutate(b.id)}>Mark done</button>
+                        <button className="btn btn-sm btn-primary" disabled={settle.isPending} onClick={() => settle.mutate(b.id)}>Mark paid</button>
                       )}
                     </td>
                   </tr>
@@ -533,6 +544,82 @@ function MemberView({ id }: { id: string }) {
           </table>
         </Card>
       )}
+      {tab === "Rent & advance" && (() => {
+        const rows = history.data ?? [];
+        const totalRent = rows.reduce((s, h) => s + (h.rent ?? 0), 0);
+        const totalPaid = rows.reduce((s, h) => s + (h.rentPaid ?? 0), 0);
+        const totalPending = rows.reduce((s, h) => s + (h.rentPending ?? 0), 0);
+        const latestAdvance = row ? Math.max(0, row.balance) : (rows[0]?.advance ?? 0);
+        const thisMonthRent = (bills.data ?? []).filter((b) => b.kind === "RENT" && (b.shares[id] ?? 0) > 0);
+        return (
+          <>
+            <StatGrid>
+              <Stat label="Room rent charged (all months)" value={taka(totalRent)} />
+              <Stat label="Room rent paid" value={taka(totalPaid)} />
+              <Stat label="Room rent still pending" value={<span className={totalPending ? "text-danger" : ""}>{taka(totalPending)}</span>} />
+              <Stat label="Current advance" value={<span className={latestAdvance ? "text-success" : ""}>{taka(latestAdvance)}</span>} />
+            </StatGrid>
+
+            {thisMonthRent.length > 0 && (
+              <Card title={`${monthName(period)} · room rent bills`} pad={false}>
+                <table className="table">
+                  <thead><tr><th>Bill</th><th>Due</th><th>{t("Status")}</th><th className="text-right!">Your share</th><th className="text-right!">Paid</th><th /></tr></thead>
+                  <tbody>
+                    {thisMonthRent.map((b) => {
+                      const st = b.settlements?.[id];
+                      return (
+                        <tr key={b.id}>
+                          <td>{b.category}</td>
+                          <td className="text-muted">{b.dueDate ? dateText(b.dueDate) : "—"}</td>
+                          <td><Badge tone={st?.done ? "good" : "bad"}>{st?.done ? "paid" : "pending"}</Badge></td>
+                          <td className="r">{taka(b.shares[id]!)}</td>
+                          <td className="r">{taka(st?.paid ?? 0)}</td>
+                          <td className="text-right">
+                            {(isSelf || canAdmin) && st && !st.done && (
+                              <button className="btn btn-sm btn-primary" disabled={settle.isPending} onClick={() => settle.mutate(b.id)}>Mark paid</button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </Card>
+            )}
+
+            <Card title="Month by month · room rent & advance" pad={false}>
+              {rows.length ? (
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Month</th>
+                      <th>Status</th>
+                      <th className="text-right!">Rent share</th>
+                      <th className="text-right!">Paid</th>
+                      <th className="text-right!">Pending</th>
+                      <th className="text-right!">Advance</th>
+                      <th className="text-right!">Due</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((h) => (
+                      <tr key={h.periodId}>
+                        <td>{monthName(h)}</td>
+                        <td><Badge>{h.status.toLowerCase()}</Badge></td>
+                        <td className="r">{taka(h.rent ?? 0)}</td>
+                        <td className="r text-success">{taka(h.rentPaid ?? 0)}</td>
+                        <td className={`r ${(h.rentPending ?? 0) > 0 ? "text-danger" : ""}`}>{taka(h.rentPending ?? 0)}</td>
+                        <td className="r text-success">{taka(h.advance ?? 0)}</td>
+                        <td className="r text-danger">{taka(h.due ?? 0)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : <Empty>No months recorded yet.</Empty>}
+            </Card>
+          </>
+        );
+      })()}
       {tab === "Monthly Reports" && (
         <Card title="Month-by-month history (deposits, costs, advance / due)" pad={false}>
           <table className="table">

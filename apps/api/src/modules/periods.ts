@@ -335,7 +335,7 @@ route("post", "/tenants/:tenantId/nominations/:nominationId/respond", { access: 
 /** Text starting with = + - @ would run as a formula when the file is opened. */
 const safeText = (v: string) => (/^[=+\-@\t\r]/.test(v) ? `'${v}` : v);
 
-route("get", "/tenants/:tenantId/periods/:periodId/export", { access: "tenant", summary: "Monthly statement as CSV or XLSX (?format=)" }, async ({ t, params, query, res }) => {
+route("get", "/tenants/:tenantId/periods/:periodId/export", { access: "tenant", summary: "Monthly statement as CSV, XLSX or PDF (?format=)" }, async ({ t, params, query, res }) => {
   const period = await getPeriod(db, t, params.periodId!);
   const s = await periodStatement(db, period);
   const taka = (p: number) => p / 100;
@@ -346,9 +346,27 @@ route("get", "/tenants/:tenantId/periods/:periodId/export", { access: "tenant", 
   ]);
   const title = `${t.tenant.name} - ${MONTHS[period.month - 1]} ${period.year}`;
   const file = `statement-${period.year}-${String(period.month).padStart(2, "0")}`;
+  const manager = await db.membership.findFirst({ where: { id: period.managerId, tenantId: t.tenantId } });
+
+  if (query.format === "pdf") {
+    const { buildMonthPdf } = await import("../services/pdf-statement");
+    const pdf = await buildMonthPdf(
+      {
+        messName: t.tenant.name,
+        year: period.year,
+        month: period.month,
+        managerName: manager?.name ?? "",
+        status: period.status,
+        generatedAt: dhakaDate(),
+      },
+      s,
+    );
+    res.type("application/pdf").attachment(`${file}.pdf`);
+    res.send(pdf);
+    return;
+  }
 
   if (query.format === "xlsx") {
-    const manager = await db.membership.findFirst({ where: { id: period.managerId, tenantId: t.tenantId } });
     const book = new ExcelJS.Workbook();
     const sheet = book.addWorksheet("Statement");
     sheet.addRow([safeText(title)]).font = { bold: true, size: 14 };
@@ -367,16 +385,68 @@ route("get", "/tenants/:tenantId/periods/:periodId/export", { access: "tenant", 
   res.send("﻿" + csv);
 });
 
+route("get", "/tenants/:tenantId/periods/:periodId/members/:membershipId/export.pdf", { access: "tenant", summary: "Personal month statement as PDF" }, async ({ t, params, res }) => {
+  const period = await getPeriod(db, t, params.periodId!);
+  const membershipId = params.membershipId!;
+  // Members may download only their own PDF; manager/owner/super can download any.
+  const privileged = t.isSuper || t.isOwner || isManagerOf(t, period);
+  if (!privileged && t.membership?.id !== membershipId) throw forbidden("You can only download your own statement");
+  const member = await db.membership.findFirst({ where: { id: membershipId, tenantId: t.tenantId } });
+  if (!member) throw notFound("Member");
+  const s = await periodStatement(db, period);
+  if (!s.members.some((m) => m.id === membershipId)) throw notFound("Member not in this month");
+  const manager = await db.membership.findFirst({ where: { id: period.managerId, tenantId: t.tenantId } });
+  const { buildMemberPdf } = await import("../services/pdf-statement");
+  const pdf = await buildMemberPdf(
+    {
+      messName: t.tenant.name,
+      year: period.year,
+      month: period.month,
+      managerName: manager?.name ?? "",
+      status: period.status,
+      generatedAt: dhakaDate(),
+    },
+    s,
+    membershipId,
+  );
+  const file = `my-statement-${period.year}-${String(period.month).padStart(2, "0")}-${member.code}`;
+  res.type("application/pdf").attachment(`${file}.pdf`);
+  res.send(pdf);
+});
+
 route("get", "/tenants/:tenantId/members/:membershipId/history", { access: "tenant", summary: "A member's months with cost breakdown" }, async ({ t, params }) => {
+  const membershipId = params.membershipId!;
   const rows = await db.periodMember.findMany({
-    where: { tenantId: t.tenantId, membershipId: params.membershipId },
+    where: { tenantId: t.tenantId, membershipId },
     include: { period: true },
     orderBy: [{ period: { year: "desc" } }, { period: { month: "desc" } }],
   });
   const out = [];
   for (const r of rows) {
-    const statement = await periodStatement(db, r.period);
-    const m = statement.members.find((x) => x.id === params.membershipId);
+    const [statement, periodMembers, rentBills] = await Promise.all([
+      periodStatement(db, r.period),
+      db.periodMember.findMany({ where: { periodId: r.periodId } }),
+      db.bill.findMany({
+        where: { periodId: r.periodId, kind: "RENT", status: "ACTIVE" },
+        include: { payments: true },
+      }),
+    ]);
+    const m = statement.members.find((x) => x.id === membershipId);
+    const allIds = periodMembers.map((pm) => pm.membershipId);
+    const sharingIds = periodMembers.filter((pm) => pm.sharesBills).map((pm) => pm.membershipId);
+    let rentPaid = 0;
+    let rentPending = 0;
+    for (const b of rentBills) {
+      const shares = billShares(b.amount, b.allocation as Allocation, sharingIds, allIds);
+      const share = shares[membershipId] ?? 0;
+      if (share <= 0) continue;
+      const personal = b.payments
+        .filter((p) => p.source === "PERSONAL" && p.payerId === membershipId)
+        .reduce((s, p) => s + p.amount, 0);
+      const paid = Math.min(share, personal);
+      rentPaid += paid;
+      rentPending += Math.max(0, share - paid);
+    }
     out.push({
       periodId: r.periodId,
       year: r.period.year,
@@ -387,6 +457,8 @@ route("get", "/tenants/:tenantId/members/:membershipId/history", { access: "tena
       deposits: m?.deposits ?? 0,
       mealCost: m?.mealCost ?? 0,
       rent: m?.shares.RENT ?? 0,
+      rentPaid,
+      rentPending,
       utility: m?.shares.UTILITY ?? 0,
       bua: m?.shares.BUA ?? 0,
       other: m?.shares.OTHER ?? 0,

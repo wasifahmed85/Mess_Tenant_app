@@ -13,7 +13,7 @@ export function Reports() {
   const [error, setError] = useState<unknown>(null);
   if (!ws || !period || !s) return <Skeleton />;
   const file = `statement-${period.year}-${String(period.month).padStart(2, "0")}`;
-  const download = (format: "csv" | "xlsx") => saveFile(`${base}/periods/${period.id}/export?format=${format}`, `${file}.${format}`).then(() => setError(null), setError);
+  const download = (format: "csv" | "xlsx" | "pdf") => saveFile(`${base}/periods/${period.id}/export?format=${format}`, `${file}.${format}`).then(() => setError(null), setError);
   const col = (pick: (m: Statement["members"][number]) => number) => taka(s.members.reduce((a, m) => a + pick(m), 0));
   const cols: [string, (m: Statement["members"][number]) => number][] = [
     ["Opening", (m) => m.opening], ["Deposits", (m) => m.deposits], ["Own pocket", (m) => m.credits], ["Adjust", (m) => m.adjustments],
@@ -26,9 +26,10 @@ export function Reports() {
       title={t("Reports")}
       actions={
         <>
+          <button className="btn btn-primary" onClick={() => download("pdf")}><Download size={15} />PDF</button>
           <button className="btn" onClick={() => download("xlsx")}><Download size={15} />Excel</button>
           <button className="btn" onClick={() => download("csv")}><Download size={15} />CSV</button>
-          <button className="btn" onClick={() => print()}><Printer size={15} />Print / PDF</button>
+          <button className="btn" onClick={() => print()}><Printer size={15} />Print</button>
         </>
       }
     >
@@ -86,15 +87,46 @@ export function MonthlyAccounts() {
   const setPeriod = useStore((s) => s.setPeriod);
   const { data } = useTenantQuery<Review>(period ? `/periods/${period.id}/review` : null);
   const [reopening, setReopening] = useState(false);
-  const close = useAction(() => api.post<{ nextPeriodId: string }>(`${base}/periods/${period!.id}/close`), (r) => setPeriod(r.nextPeriodId));
+  const [pdfError, setPdfError] = useState<unknown>(null);
+  const close = useAction(
+    () => api.post<{ nextPeriodId: string }>(`${base}/periods/${period!.id}/close`),
+    async (r) => {
+      const file = `statement-${period!.year}-${String(period!.month).padStart(2, "0")}.pdf`;
+      try {
+        await saveFile(`${base}/periods/${period!.id}/export?format=pdf`, file);
+      } catch (e) {
+        setPdfError(e);
+      }
+      setPeriod(r.nextPeriodId);
+    },
+  );
   if (!ws || !period || !data) return <Skeleton />;
   const s = data.statement;
   const closed = data.status === "CLOSED";
   const blocked = data.issues.some((i) => i.level === "block");
+  const pdfName = `statement-${period.year}-${String(period.month).padStart(2, "0")}.pdf`;
+  const downloadMonthPdf = () => saveFile(`${base}/periods/${period.id}/export?format=pdf`, pdfName).then(() => setPdfError(null), setPdfError);
+  const myId = ws.me.membershipId;
+  const downloadMine = () =>
+    myId &&
+    saveFile(`${base}/periods/${period.id}/members/${myId}/export.pdf`, `my-statement-${period.year}-${String(period.month).padStart(2, "0")}.pdf`).then(
+      () => setPdfError(null),
+      setPdfError,
+    );
 
   return (
-    <Page title={t("Monthly accounts")} hint={`${monthName(period)} · ${closed ? "closed and read-only" : "open"}`}
-      actions={closed && (manages || ws.me.isOwner) && <button className="btn" onClick={() => setReopening(true)}>Reopen month</button>}>
+    <Page
+      title={t("Monthly accounts")}
+      hint={`${monthName(period)} · ${closed ? "closed and read-only" : "open"}`}
+      actions={
+        <>
+          <button className="btn btn-primary" onClick={() => downloadMonthPdf()}><Download size={15} />Month PDF</button>
+          {myId && <button className="btn" onClick={() => downloadMine()}><Download size={15} />My PDF</button>}
+          {closed && (manages || ws.me.isOwner) && <button className="btn" onClick={() => setReopening(true)}>Reopen month</button>}
+        </>
+      }
+    >
+      <ErrorText error={pdfError} />
       <StatGrid>
         <Stat label={t("Total meals")} value={num(s.totalMealUnits / 10000)} />
         <Stat label={t("Meal rate")} value={rate(s.mealRate)} />
@@ -122,9 +154,11 @@ export function MonthlyAccounts() {
             {data.issues.map((i) => <li key={i.message} className={i.level === "block" ? "text-danger" : "text-warning"}>{i.level === "block" ? "Must fix: " : "Check: "}{i.message}</li>)}
             {!data.issues.length && <li className="text-success">No problems found.</li>}
           </ul>
-          <p className="mb-3 text-sm text-muted">Closing freezes this month, carries every balance and the cash into {monthName(data.next)}, and hands the manager role to the accepted nominee.</p>
+          <p className="mb-3 text-sm text-muted">
+            Closing freezes this month, carries every balance and the cash into {monthName(data.next)}, hands the manager role to the accepted nominee, and downloads the full month PDF.
+          </p>
           {data.canClose ? (
-            <button className="btn btn-primary" disabled={blocked || close.isPending} onClick={() => confirm(`Finalise ${monthName(period)}?`) && close.mutate()}>
+            <button className="btn btn-primary" disabled={blocked || close.isPending} onClick={() => confirm(`Finalise ${monthName(period)}? A PDF of the full month will download.`) && close.mutate()}>
               {close.isPending ? "Closing…" : "Finalise month"}
             </button>
           ) : <p className="text-sm text-muted">Only this month’s manager can close it.</p>}

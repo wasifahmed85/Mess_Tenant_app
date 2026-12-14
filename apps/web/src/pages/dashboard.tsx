@@ -36,6 +36,15 @@ export function Dashboard() {
   const prev = data.previous;
   const change = (now: number, before: number | null | undefined) =>
     prev && before ? `${now >= before ? "+" : "−"}${num(Math.abs(((now - before) / before) * 100), 1)}% from ${monthName(prev)}` : undefined;
+  // Read from the statement, not total / members: custom, percentage and room splits give different shares.
+  const perPerson = (kind: keyof Statement["billTotals"]) => {
+    const paying = s.members.map((m) => m.shares[kind]).filter(Boolean);
+    const count = paying.length || s.members.filter((m) => m.sharesBills).length;
+    const low = paying.length ? Math.min(...paying) : 0;
+    const high = paying.length ? Math.max(...paying) : 0;
+    const amount = high - low > 1 ? `${taka(low)} – ${taka(high)}` : taka(high);
+    return `${t("Per person")}: ${amount} · ${num(count)} ${t(count === 1 ? "member" : "members")}`;
+  };
 
   return (
     <Page
@@ -72,10 +81,10 @@ export function Dashboard() {
         <Stat label={t("Bazar expenses")} value={taka(s.mealExpense)} note={change(s.mealExpense, prev?.mealExpense)} />
         <Stat label={t("Outstanding dues")} value={<span className={dues ? "text-danger" : ""}>{taka(dues)}</span>} />
         <Stat label={t("Member advances")} value={taka(advances)} />
-        <Stat label={t("House rent")} value={taka(s.billTotals.RENT)} />
-        <Stat label={t("Utilities")} value={taka(s.billTotals.UTILITY)} />
-        <Stat label={t("Bua bills")} value={taka(s.billTotals.BUA)} />
-        <Stat label={t("Other expenses")} value={taka(s.billTotals.OTHER)} />
+        <Stat label={t("House rent")} value={taka(s.billTotals.RENT)} note={perPerson("RENT")} />
+        <Stat label={t("Utilities")} value={taka(s.billTotals.UTILITY)} note={perPerson("UTILITY")} />
+        <Stat label={t("Bua bills")} value={taka(s.billTotals.BUA)} note={perPerson("BUA")} />
+        <Stat label={t("Other expenses")} value={taka(s.billTotals.OTHER)} note={perPerson("OTHER")} />
       </StatGrid>
 
       <div className="grid gap-5 xl:grid-cols-3">

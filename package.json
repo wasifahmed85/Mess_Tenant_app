@@ -1,0 +1,20 @@
+{
+  "name": "messmate",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.9.0",
+  "scripts": {
+    "dev": "turbo run dev --parallel",
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "typecheck": "turbo run typecheck",
+    "db:dev": "pnpm --filter @messmate/api db:dev",
+    "db:migrate": "pnpm --filter @messmate/api db:migrate",
+    "seed:admin": "pnpm --filter @messmate/api seed:admin",
+    "import:sheet": "pnpm --filter @messmate/api import:sheet"
+  },
+  "devDependencies": {
+    "turbo": "^2.5.0",
+    "typescript": "~5.9.0"
+  }
+}

@@ -1,0 +1,159 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* Design tokens. Both themes are chosen by hand; see docs/DESIGN_SYSTEM.md. */
+:root {
+  --bg: #f7f8fa;
+  --surface: #ffffff;
+  --surface-2: #f1f5f6;
+  --ink: #17212b;
+  --muted: #5b6b7f;
+  --line: #e2e8f0;
+  --primary: #0f766e;
+  --primary-hover: #115e59;
+  --primary-ink: #ffffff;
+  --accent-soft: #e6f5f3;
+  --success: #047857;
+  --warning: #b45309;
+  --danger: #dc2626;
+  --series-1: #0d9488;
+  --series-2: #d97706;
+  color-scheme: light;
+}
+[data-theme="dark"] {
+  --bg: #0b1318;
+  --surface: #121c23;
+  --surface-2: #19262f;
+  --ink: #e6edf2;
+  --muted: #92a4b5;
+  --line: #243440;
+  --primary: #2dd4bf;
+  --primary-hover: #5eead4;
+  --primary-ink: #042f2e;
+  --accent-soft: #123330;
+  --success: #34d399;
+  --warning: #fbbf24;
+  --danger: #f87171;
+  --series-1: #0d9488;
+  --series-2: #d97706;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-ink: var(--primary-ink);
+  --color-accent-soft: var(--accent-soft);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --font-sans: "Inter Variable", "Hind Siliguri", system-ui, sans-serif;
+}
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+}
+[lang="bn"] body {
+  font-family: "Hind Siliguri", "Inter Variable", sans-serif;
+  font-size: 15px;
+}
+
+@layer components {
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+  .card {
+    @apply rounded-lg border border-line bg-surface;
+  }
+  .btn {
+    @apply inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-line bg-surface px-3 py-2 text-sm font-medium text-ink transition-colors hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply border-primary bg-primary text-primary-ink hover:border-primary-hover hover:bg-primary-hover;
+  }
+  .btn-danger {
+    @apply text-danger;
+  }
+  .btn-sm {
+    @apply px-2 py-1 text-xs;
+  }
+  .input {
+    @apply w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink placeholder:text-muted/60;
+  }
+  .label {
+    @apply mb-1 block text-xs font-medium text-muted;
+  }
+  .table {
+    @apply w-full border-collapse text-sm;
+  }
+  .table th {
+    @apply border-b border-line px-3 py-2 text-left text-xs font-medium whitespace-nowrap text-muted;
+  }
+  .table td {
+    @apply border-b border-line/70 px-3 py-2.5 whitespace-nowrap;
+  }
+  .table tbody tr:hover td {
+    @apply bg-surface-2/60;
+  }
+  .table .r {
+    @apply text-right tabular-nums;
+  }
+}
+
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+dialog {
+  margin: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  padding: 0;
+  width: min(34rem, calc(100vw - 1.5rem));
+  max-height: calc(100dvh - 2rem);
+}
+dialog::backdrop {
+  background: rgb(5 15 20 / 0.55);
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+.page {
+  animation: rise 180ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  .card {
+    border: 0;
+  }
+  body {
+    background: #fff;
+  }
+}

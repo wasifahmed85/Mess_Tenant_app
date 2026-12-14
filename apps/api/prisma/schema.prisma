@@ -1,0 +1,422 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Money columns are integer poisha. Meal quantities and weights are hundredths.
+
+enum Role {
+  OWNER
+  MEMBER
+}
+
+enum PeriodStatus {
+  OPEN
+  REVIEW
+  CLOSED
+}
+
+enum PaymentSource {
+  MESS_CASH
+  PERSONAL
+}
+
+enum TxType {
+  DEPOSIT
+  REFUND
+  WITHDRAWAL
+  REIMBURSEMENT
+  ADJUSTMENT
+  REVERSAL
+}
+
+enum Fund {
+  MEAL
+  RENT
+  UTILITY
+  BUA
+  GENERAL
+}
+
+enum PayMethod {
+  CASH
+  BKASH
+  NAGAD
+  BANK
+  OTHER
+}
+
+enum BillKind {
+  RENT
+  UTILITY
+  BUA
+  OTHER
+}
+
+enum RecordStatus {
+  ACTIVE
+  VOIDED
+}
+
+enum NominationStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  CANCELLED
+}
+
+model User {
+  id              String    @id @default(uuid())
+  email           String    @unique
+  phone           String?
+  name            String
+  passwordHash    String
+  isSuperAdmin    Boolean   @default(false)
+  disabled        Boolean   @default(false)
+  emailVerifiedAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  sessions      Session[]
+  memberships   Membership[]
+  tokens        UserToken[]
+  notifications Notification[]
+}
+
+/// One refresh token. Rotation creates a new row in the same family.
+model Session {
+  id        String    @id @default(uuid())
+  familyId  String
+  userId    String
+  tokenHash String    @unique
+  userAgent String?
+  createdAt DateTime  @default(now())
+  expiresAt DateTime
+  rotatedAt DateTime?
+  revokedAt DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+}
+
+/// Email verification and password reset.
+model UserToken {
+  id        String    @id @default(uuid())
+  userId    String
+  purpose   String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Tenant {
+  id        String   @id @default(uuid())
+  name      String
+  address   String?
+  joinCode  String   @unique
+  suspended Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  memberships Membership[]
+  periods     AccountingPeriod[]
+  mealTypes   MealType[]
+  invitations Invitation[]
+}
+
+/// A boarder in a mess. `userId` is empty until the person claims the profile.
+model Membership {
+  id       String    @id @default(uuid())
+  tenantId String
+  userId   String?
+  name     String
+  phone    String?
+  room     String?
+  role     Role      @default(MEMBER)
+  code     Int
+  joinedAt DateTime  @default(now())
+  leftAt   DateTime?
+
+  tenant       Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user         User?          @relation(fields: [userId], references: [id])
+  periods      PeriodMember[]
+  meals        MealEntry[]
+  shopping     BazarEntry[]
+  transactions Transaction[]
+  payments     BillPayment[]
+
+  @@unique([tenantId, userId])
+  @@unique([tenantId, code])
+  @@unique([id, tenantId])
+}
+
+model Invitation {
+  id           String    @id @default(uuid())
+  tenantId     String
+  membershipId String?
+  tokenHash    String    @unique
+  expiresAt    DateTime
+  usedAt       DateTime?
+  createdById  String
+  createdAt    DateTime  @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+}
+
+model AccountingPeriod {
+  id          String       @id @default(uuid())
+  tenantId    String
+  year        Int
+  month       Int
+  status      PeriodStatus @default(OPEN)
+  managerId   String
+  openingCash Int          @default(0)
+  closingCash Int?
+  closedAt    DateTime?
+  closedById  String?
+  /// Final statement as it was when the month was closed.
+  snapshot    Json?
+  createdAt   DateTime     @default(now())
+
+  tenant       Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  members      PeriodMember[]
+  meals        MealEntry[]
+  bazar        BazarEntry[]
+  bills        Bill[]
+  transactions Transaction[]
+  nominations  ManagerNomination[]
+  assignments  ManagerAssignment[]
+
+  @@unique([tenantId, year, month])
+  @@unique([id, tenantId])
+}
+
+model PeriodMember {
+  periodId       String
+  membershipId   String
+  tenantId       String
+  openingBalance Int     @default(0)
+  closingBalance Int?
+  sharesBills    Boolean @default(true)
+
+  period     AccountingPeriod @relation(fields: [periodId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  membership Membership       @relation(fields: [membershipId, tenantId], references: [id, tenantId], onDelete: Cascade)
+
+  @@id([periodId, membershipId])
+}
+
+model MealType {
+  id       String  @id @default(uuid())
+  tenantId String
+  name     String
+  weight   Int     @default(100)
+  sort     Int     @default(0)
+  active   Boolean @default(true)
+
+  tenant Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  meals  MealEntry[]
+
+  @@unique([tenantId, name])
+}
+
+model MealEntry {
+  id           String   @id @default(uuid())
+  tenantId     String
+  periodId     String
+  membershipId String
+  mealTypeId   String
+  date         DateTime @db.Date
+  quantity     Int
+  /// Weight copied at entry time so later setting changes do not rewrite history.
+  weight       Int
+  updatedAt    DateTime @updatedAt
+
+  period     AccountingPeriod @relation(fields: [periodId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  membership Membership       @relation(fields: [membershipId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  mealType   MealType         @relation(fields: [mealTypeId], references: [id])
+
+  @@unique([periodId, membershipId, date, mealTypeId])
+  @@index([periodId, date])
+}
+
+model BazarEntry {
+  id             String        @id @default(uuid())
+  tenantId       String
+  periodId       String
+  shopperId      String
+  submittedById  String
+  purchaseDate   DateTime      @db.Date
+  purchaseTime   String?
+  paymentSource  PaymentSource @default(MESS_CASH)
+  extraCost      Int           @default(0)
+  total          Int
+  note           String?
+  status         RecordStatus  @default(ACTIVE)
+  voidReason     String?
+  idempotencyKey String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  period  AccountingPeriod @relation(fields: [periodId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  shopper Membership       @relation(fields: [shopperId, tenantId], references: [id, tenantId])
+  items   BazarItem[]
+
+  @@unique([tenantId, idempotencyKey])
+  @@index([periodId, status, purchaseDate])
+}
+
+model BazarItem {
+  id        String  @id @default(uuid())
+  entryId   String
+  name      String
+  category  String  @default("Other")
+  quantity  Decimal @default(1) @db.Decimal(10, 3)
+  unit      String?
+  unitPrice Int?
+  total     Int
+
+  entry BazarEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+
+  @@index([entryId])
+}
+
+/// Immutable member ledger. `effect` changes the member balance, `cashEffect` the mess cash.
+model Transaction {
+  id             String    @id @default(uuid())
+  tenantId       String
+  periodId       String
+  membershipId   String
+  type           TxType
+  fund           Fund      @default(GENERAL)
+  effect         Int
+  cashEffect     Int
+  method         PayMethod @default(CASH)
+  reference      String?
+  note           String?
+  date           DateTime  @db.Date
+  reversesId     String?   @unique
+  idempotencyKey String?
+  createdById    String
+  createdAt      DateTime  @default(now())
+
+  period     AccountingPeriod @relation(fields: [periodId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  membership Membership       @relation(fields: [membershipId, tenantId], references: [id, tenantId])
+  reverses   Transaction?     @relation("Reversal", fields: [reversesId], references: [id])
+  reversedBy Transaction?     @relation("Reversal")
+
+  @@unique([tenantId, idempotencyKey])
+  @@index([periodId, membershipId])
+}
+
+model Bill {
+  id             String           @id @default(uuid())
+  tenantId       String
+  periodId       String
+  kind           BillKind
+  category       String
+  amount         Int
+  billDate       DateTime         @db.Date
+  dueDate        DateTime?        @db.Date
+  allocation     Json
+  note           String?
+  status         RecordStatus     @default(ACTIVE)
+  idempotencyKey String?
+  createdById    String
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  period   AccountingPeriod @relation(fields: [periodId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  payments BillPayment[]
+
+  @@unique([tenantId, idempotencyKey])
+  @@unique([id, tenantId])
+  @@index([periodId, status])
+}
+
+model BillPayment {
+  id          String        @id @default(uuid())
+  tenantId    String
+  billId      String
+  amount      Int
+  source      PaymentSource @default(MESS_CASH)
+  payerId     String?
+  date        DateTime      @db.Date
+  createdById String
+  createdAt   DateTime      @default(now())
+
+  bill  Bill        @relation(fields: [billId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  payer Membership? @relation(fields: [payerId, tenantId], references: [id, tenantId])
+
+  @@index([billId])
+}
+
+model ManagerNomination {
+  id          String           @id @default(uuid())
+  tenantId    String
+  periodId    String
+  nomineeId   String
+  nominatedBy String
+  status      NominationStatus @default(PENDING)
+  notes       String?
+  createdAt   DateTime         @default(now())
+  respondedAt DateTime?
+
+  period AccountingPeriod @relation(fields: [periodId, tenantId], references: [id, tenantId], onDelete: Cascade)
+
+  @@index([periodId, status])
+}
+
+/// Manager history. A partial unique index (see migration) allows one open row per period.
+model ManagerAssignment {
+  id           String    @id @default(uuid())
+  tenantId     String
+  periodId     String
+  membershipId String
+  assignedById String
+  startedAt    DateTime  @default(now())
+  endedAt      DateTime?
+
+  period AccountingPeriod @relation(fields: [periodId, tenantId], references: [id, tenantId], onDelete: Cascade)
+
+  @@index([periodId])
+}
+
+model Notification {
+  id        String    @id @default(uuid())
+  tenantId  String
+  userId    String
+  type      String
+  message   String
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, tenantId, createdAt])
+}
+
+model AuditLog {
+  id            String   @id @default(uuid())
+  tenantId      String?
+  userId        String
+  action        String
+  entity        String
+  entityId      String?
+  before        Json?
+  after         Json?
+  reason        String?
+  requestId     String?
+  viaSuperAdmin Boolean  @default(false)
+  createdAt     DateTime @default(now())
+
+  @@index([tenantId, createdAt])
+  @@index([createdAt])
+}

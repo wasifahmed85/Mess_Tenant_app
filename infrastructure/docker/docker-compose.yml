@@ -1,0 +1,55 @@
+name: messmate
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: messmate
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: messmate
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U messmate -d messmate"]
+      interval: 5s
+      retries: 20
+
+  migrate:
+    build: &api-build
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.api
+    command: ["node", "node_modules/prisma/build/index.js", "migrate", "deploy"]
+    environment: &api-env
+      DATABASE_URL: postgresql://messmate:${POSTGRES_PASSWORD}@db:5432/messmate
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET (32+ characters)}
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:8080}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build: *api-build
+    restart: unless-stopped
+    environment: *api-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4000/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 15s
+      retries: 5
+
+  web:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.web
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  pgdata:
